@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>TRANSTORNO_PERSONALIDADE</title>
+<style>
+  :root{--bg:#0f172a;--card:#111827;--line:#1f2937;--text:#e5e7eb;--muted:#94a3b8;--pri:#4f46e5;--ok:#22c55e;--err:#ef4444}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto}
+  .wrap{max-width:1000px;margin:24px auto;padding:0 16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+  h1{margin:0 0 6px;font-size:1.35rem}
+  .muted{color:var(--muted)}
+  .grid-info{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 6px}
+  @media(max-width:720px){.grid-info{grid-template-columns:1fr}}
+  .info{background:#0b1220;border:1px solid var(--line);border-radius:10px;padding:10px}
+  .info b{display:block;margin-bottom:4px;color:#cbd5e1}
+
+  .q{border:1px solid var(--line);border-radius:12px;padding:12px;background:#0b1220;margin-bottom:10px}
+  .q h3{margin:0 0 8px;font-size:1rem}
+  textarea{width:100%;min-height:80px;resize:vertical;border-radius:10px;border:1px solid var(--line);background:#0a0f1c;color:var(--text);padding:10px}
+  .hint{font-size:.9rem;color:#9fb2cc;margin-bottom:8px}
+  .opts{display:flex;flex-wrap:wrap;gap:10px}
+  label.opt{display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+  .opt input[type="radio"]{accent-color:var(--pri)}
+  label.opt:has(input[type="radio"]:checked){ background:var(--pri); border-color:var(--pri); color:#fff; }
+  label.opt:has(input[type="radio"]:checked) span{ color:#fff; font-weight:600; }
+
+  .btn{display:inline-flex;align-items:center;gap:8px;background:var(--pri);border:none;color:#fff;padding:10px 14px;border-radius:10px;cursor:pointer}
+  .btn.ok{background:var(--ok)}
+  .btn:disabled{opacity:.6;cursor:not-allowed}
+  .msg{margin:10px 0;padding:10px;border-radius:8px}
+  .okbox{background:#052e1a;border:1px solid #114d2a;color:#b3f7c1}
+  .errbox{background:#3b0d0d;border:1px solid #5b1919;color:#ffd0d0}
+  .warnbox{background:#3a2903;border:1px solid #5c4307;color:#ffe6b0}
+  .legend{background:#0b1220;border:1px dashed var(--line);border-radius:10px;padding:10px;margin:6px 0 12px}
+  /* já existe para radio; adicione também para checkbox */
+  label.opt:has(input[type="checkbox"]:checked){
+  background:var(--pri); border-color:var(--pri); color:#fff;
+}
+
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>TRANSTORNO_PERSONALIDADE</h1>
+    
+    <!-- Dados do paciente (por token) -->
+    <div id="pacInfo" class="grid-info" style="display:none;"></div>
+
+    <form id="form" style="margin-top:14px; display:none;">
+      <div id="qs"></div>
+
+      <div class="legend muted">Dica: escreva livremente; o rascunho é salvo automaticamente neste dispositivo.</div>
+
+      <div style="margin-top:14px;display:flex;gap:8px;align-items:center">
+        <button id="btnSubmit" class="btn ok" type="submit">Enviar anamnese</button>
+        <div id="progress" class="muted"></div>
+      </div>
+      <div id="msg" class="msg" style="display:none"></div>
+    </form>
+
+    <div id="alert" class="msg" style="display:none"></div>
+  </div>
+</div>
+
+<script>
+// ======== CONFIG ========
+const SHEETDB_BASE = "https://sheetdb.io/api/v1/8pmdh33s9fvy8";
+const SHEETS = { PATIENTS:"Patients", TOKENS:"LinkTokens", SCORES:"Scores_TRANSTORNO_PERSONALIDADE" };
+const CODE = "TRANSTORNO_PERSONALIDADE";
+const PORTAL_URL = "https://integradaneuropsicologia.github.io/formularios/";
+
+// ======== HELPERS ========
+const $ = s => document.querySelector(s);
+const onlyDigits = s => (s||"").replace(/\D+/g,"");
+const qs = k => new URLSearchParams(location.search).get(k) || "";
+const AUTOSAVE_KEY = `${CODE}_${qs("token")||"no_token"}`;
+
+function setBox(id, text, kind="ok"){ const el=$(id); if(!el) return;
+  el.textContent=text; el.className="msg "+(kind==="ok"?"okbox":kind==="warn"?"warnbox":"errbox"); el.style.display="block";
+}
+function hideBox(id){ const el=$(id); if(el){ el.style.display="none"; el.textContent=""; } }
+function maskCPF(cpf){ const d=onlyDigits(cpf||""); if(d.length!==11) return cpf||""; return `${d.slice(0,3)}.${d.slice(3,6)}.${d.slice(6,9)}-${d.slice(9)}`; }
+function fmtDateISO(iso){ if(!iso) return ""; const [y,m,d]=iso.split("-"); return (y&&m&&d)?`${d}/${m}/${y}`:iso; }
+async function GET(url){ const r=await fetch(url); if(!r.ok) throw new Error("HTTP "+r.status); return r.json(); }
+async function POST(url, body){ const r=await fetch(url,{method:"POST",headers:{ "Content-Type":"application/json" },body:JSON.stringify(body)}); if(!r.ok) throw new Error(await r.text()); return r.json(); }
+async function PATCH(url, body){ const r=await fetch(url,{method:"PATCH",headers:{ "Content-Type":"application/json" },body:JSON.stringify(body)}); if(!r.ok) throw new Error(await r.text()); return r.json(); }
+async function sheetSearch(sheet, params){ const usp=new URLSearchParams(params); return GET(`${SHEETDB_BASE}/search?sheet=${encodeURIComponent(sheet)}&${usp.toString()}`); }
+async function sheetCreate(sheet, row){ return POST(`${SHEETDB_BASE}?sheet=${encodeURIComponent(sheet)}`, { data:[row] }); }
+async function sheetPatchBy(sheet, column, value, data){ return PATCH(`${SHEETDB_BASE}/${encodeURIComponent(column)}/${encodeURIComponent(value)}?sheet=${encodeURIComponent(sheet)}`, { data }); }
+function goPortalWithToken(){ const TOKEN=qs("token"); try{ const u=new URL(PORTAL_URL,location.href); u.searchParams.set("token",TOKEN); location.href=u.toString(); }catch(_){ const sep=PORTAL_URL.includes("?")?"&":"?"; location.href=PORTAL_URL+sep+"token="+encodeURIComponent(TOKEN); }}
+
+// ======== PERGUNTAS ========
+// Escalas padrão
+const FREQ5   = ["Nunca","Raramente","Às vezes","Frequentemente","Quase sempre"];
+const SEVER4  = ["Não","Leve","Moderada","Grave"];
+const YESNO   = ["Sim","Não"];
+const YNP     = ["Sim","Não","Não sei"];
+
+// Perguntas
+const QUESTIONS = [
+  { type:"checkbox", section:"Cluster A — Paranoide", text:"Desconfiança persistente de que os outros exploram/enganam", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Paranoide", text:"Preocupação com dúvidas não justificadas sobre lealdade/confiabilidade", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Paranoide", text:"Reluta em confiar por medo de que informações sejam usadas contra si", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Paranoide", text:"Lê significados ocultos depreciativos em comentários/acontecimentos", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Paranoide", text:"Guarda rancores; não perdoa insultos/ofensas", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Paranoide", text:"Ciúme infundado sobre fidelidade do parceiro", options: FREQ5 },
+
+  // ——— CLUSTER A — ESQUIZOIDE ———
+  { type:"checkbox", section:"Cluster A — Esquizoide", text:"Pouco desejo de relações íntimas (inclui família)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Esquizoide", text:"Prefere atividades solitárias; prazer limitado", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Esquizoide", text:"Pouco interesse em experiências sexuais com outras pessoas", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Esquizoide", text:"Aparente indiferença a elogios/críticas", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Esquizoide", text:"Afeto restrito (frieza, distanciamento)", options: FREQ5 },
+
+  // ——— CLUSTER A — ESQUIZOTÍPICO ———
+  { type:"checkbox", section:"Cluster A — Esquizotípico", text:"Ideias de referência (não delirantes)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Esquizotípico", text:"Crenças estranhas/pensamento mágico (telepatia, sinais)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Esquizotípico", text:"Experiências perceptivas incomuns (ilusão corporal, presença)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Esquizotípico", text:"Pensamento/fala peculiares (vago, metafórico, idiossincrático)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Esquizotípico", text:"Desconfiança/ansiedade social com crenças paranoides", options: FREQ5 },
+  { type:"checkbox", section:"Cluster A — Esquizotípico", text:"Comportamentos/aparência excêntricos", options: FREQ5 },
+
+  // ——— CLUSTER B — ANTISSOCIAL (TPAS) ———
+  { type:"checkbox", section:"Cluster B — Antissocial (TPAS)", text:"Atos que violam direitos de outros/regras sociais", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Antissocial (TPAS)", text:"Engano/manipulação para ganho/’passar a perna’", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Antissocial (TPAS)", text:"Impulsividade/planejamento deficiente", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Antissocial (TPAS)", text:"Irritabilidade/agressividade (conflitos, violência)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Antissocial (TPAS)", text:"Desrespeito imprudente pela segurança própria/alheia", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Antissocial (TPAS)", text:"Irresponsabilidade persistente (trabalho, finanças)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Antissocial (TPAS)", text:"Pouco remorso; racionaliza ter ferido/roubado/outros", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Antissocial (TPAS)", text:"História de problemas de conduta antes dos 15 anos", options: YNP },
+
+  // ——— CLUSTER B — BORDERLINE (TPB) ———
+  { type:"checkbox", section:"Cluster B — Borderline (TPB)", text:"Esforços frenéticos para evitar abandono real/temido", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Borderline (TPB)", text:"Relações intensas/instáveis (idealiza↔desvaloriza)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Borderline (TPB)", text:"Autoimagem/objetivos instáveis", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Borderline (TPB)", text:"Impulsividade prejudicial (gastos, sexo, substâncias, direção, comida)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Borderline (TPB)", text:"Autoagressão/ideação suicida recorrente", options: YNP },
+  { type:"checkbox", section:"Cluster B — Borderline (TPB)", text:"Instabilidade afetiva (humor reativo, horas)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Borderline (TPB)", text:"Sentimentos crônicos de vazio", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Borderline (TPB)", text:"Raiva intensa/inadequada; dificuldade em controlar", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Borderline (TPB)", text:"Paranoia transitória/dissociação sob estresse", options: FREQ5 },
+
+  // ——— CLUSTER B — HISTRIÔNICO ———
+  { type:"checkbox", section:"Cluster B — Histriônico", text:"Desconforto quando não é o centro das atenções", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Histriônico", text:"Comportamento sedutor/inapropriado frequente", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Histriônico", text:"Expressão emocional superficial/labil", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Histriônico", text:"Busca aprovação/é sugestionável", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Histriônico", text:"Discurso impressionista, pobre em detalhes", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Histriônico", text:"Supervaloriza intimidade em relações recentes", options: FREQ5 },
+
+  // ——— CLUSTER B — NARCISISTA ———
+  { type:"checkbox", section:"Cluster B — Narcisista", text:"Grandiosidade (fantasias de sucesso, poder, beleza)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Narcisista", text:"Necessidade de admiração excessiva", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Narcisista", text:"Senso de direito (expectativas especiais)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Narcisista", text:"Explora os outros para atingir objetivos", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Narcisista", text:"Falta de empatia; dificuldade de reconhecer necessidades alheias", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Narcisista", text:"Inveja de outros ou crença de ser invejado", options: FREQ5 },
+  { type:"checkbox", section:"Cluster B — Narcisista", text:"Atitudes/arrogância", options: FREQ5 },
+
+  // ——— CLUSTER C — EVITATIVO ———
+  { type:"checkbox", section:"Cluster C — Evitativo", text:"Evita trabalhos/atividades com contato interpessoal por medo de crítica/rejeição", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — Evitativo", text:"Reluta em se envolver com pessoas sem garantia de aceitação", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — Evitativo", text:"Inibição em relações íntimas por sentimento de inadequação", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — Evitativo", text:"Preocupação com críticas/recusa em situações sociais", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — Evitativo", text:"Vê-se como socialmente inepto/inferior", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — Evitativo", text:"Evita riscos/novas atividades por medo de constrangimento", options: FREQ5 },
+
+  // ——— CLUSTER C — DEPENDENTE ———
+  { type:"checkbox", section:"Cluster C — Dependente", text:"Dificuldade em tomar decisões sem conselhos/garantias", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — Dependente", text:"Precisa que outros assumam responsabilidades importantes", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — Dependente", text:"Dificuldade em discordar por medo de perder apoio", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — Dependente", text:"Inicia/executa projetos só com muita ajuda", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — Dependente", text:"Busca urgente outra relação como fonte de cuidado quando termina uma", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — Dependente", text:"Medo irreal de ser deixado para cuidar de si", options: FREQ5 },
+
+  // ——— CLUSTER C — OBSESSIVO-COMPULSIVO (OCPD) ———
+  { type:"checkbox", section:"Cluster C — OCPD (Transtorno de Personalidade)", text:"Preocupação com ordem, regras, listas, horários, perfeccionismo", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — OCPD (Transtorno de Personalidade)", text:"Perfeccionismo que interfere na conclusão de tarefas", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — OCPD (Transtorno de Personalidade)", text:"Excesso de dedicação ao trabalho em detrimento de lazer", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — OCPD (Transtorno de Personalidade)", text:"Rigidez/inflexibilidade (moral/ética/valores)", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — OCPD (Transtorno de Personalidade)", text:"Relutância em delegar; precisa que tudo seja 'do seu jeito'", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — OCPD (Transtorno de Personalidade)", text:"Estilo avarento em gastos consigo e com outros", options: FREQ5 },
+  { type:"checkbox", section:"Cluster C — OCPD (Transtorno de Personalidade)", text:"Teimosia/rigidez acentuada", options: FREQ5 },
+
+  // ——— FUNCIONAMENTO & IMPACTO ———
+  { type:"checkbox", section:"Personalidade — Funcionamento & Impacto", text:"Conflitos repetidos/rupturas por padrão interpessoal", options: FREQ5 },
+  { type:"checkbox", section:"Personalidade — Funcionamento & Impacto", text:"Dificuldade crônica de cooperação/trabalho em equipe", options: FREQ5 },
+  { type:"checkbox", section:"Personalidade — Funcionamento & Impacto", text:"Prejuízo em autorregulação (impulsos/emoções)", options: SEVER4 },
+
+  // ——— DIFERENCIAL & COMORBIDADES ———
+  { type:"checkbox", section:"Personalidade — Diferencial & Comorbidades", text:"Traços pioram apenas em episódios de humor/psicose (sugere transtorno do eixo I)", options: YNP },
+  { type:"checkbox", section:"Personalidade — Diferencial & Comorbidades", text:"Uso de substâncias influencia padrões relacionais/impulsos", options: YNP },
+  { type:"checkbox", section:"Personalidade — Diferencial & Comorbidades", text:"História de TDAH/TEA que explica parte do estilo interpessoal", options: YNP },
+
+  // ——— RISCO & PROTEÇÃO ———
+  { type:"checkbox", section:"Personalidade — Risco & Proteção", text:"Ameaças/autoagressão/violência em escaladas relacionais", options: YNP },
+  { type:"checkbox", section:"Personalidade — Risco & Proteção", text:"Rede de apoio estável e limites claros no ambiente", options: YNP },
+  { type:"checkbox", section:"Personalidade — Risco & Proteção", text:"Uso de estratégias terapêuticas (TDC, TFP, MBT, TCC) e adesão", options: YNP }
+];
+
+
+const N = QUESTIONS.length;
+
+// ======== RENDER ========
+function renderQuestions(){
+  const host = $("#qs"); host.innerHTML="";
+
+  QUESTIONS.forEach((q, idx)=>{
+    const n = idx+1;
+    const qn = String(n).padStart(2,"0");
+    const wrap = document.createElement("div");
+    wrap.className = "q";
+
+    if (typeof q === "string") {
+      // textarea (como antes)
+      wrap.innerHTML = `
+        <h3 id="lbl${qn}">${n}. ${q}</h3>
+        <textarea name="q${qn}" id="q${qn}" placeholder="Escreva aqui..."></textarea>
+      `;
+    } else if (q.type === "checkbox") {
+      // grupo de checkboxes
+      const opts = q.options || [];
+      let html = `<h3 id="lbl${qn}">${n}. ${q.text}</h3><div class="opts">`;
+      opts.forEach((opt, i)=>{
+        const id = `q${qn}_${i}`;
+        html += `
+          <label class="opt">
+            <input type="checkbox" name="q${qn}" id="${id}" value="${opt}">
+            <span>${opt}</span>
+          </label>`;
+      });
+      html += `</div>`;
+      wrap.innerHTML = html;
+    }
+    host.appendChild(wrap);
+  });
+
+  // autosize + progresso
+  host.addEventListener("input", e=>{
+    if(e.target.tagName==="TEXTAREA"){
+      e.target.style.height="auto";
+      e.target.style.height=(e.target.scrollHeight+2)+"px";
+    }
+    updateProg(); autosaveAnswers();
+  });
+  host.addEventListener("change", ()=>{ updateProg(); autosaveAnswers(); });
+
+  updateProg();
+}
+
+function updateProg(){
+  let filled = 0;
+  QUESTIONS.forEach((q, idx)=>{
+    const qn = `q${String(idx+1).padStart(2,"0")}`;
+    if (typeof q === "string") {
+      const el = $("#"+qn);
+      if(el && el.value.trim()) filled++;
+    } else if (q.type === "checkbox") {
+      const any = document.querySelectorAll(`input[name="${qn}"]:checked`).length > 0;
+      if(any) filled++;
+    }
+  });
+  $("#progress").textContent = `${filled}/${N} respondidas`;
+}
+
+
+// ======== AUTOSAVE ========
+function autosaveAnswers(){
+  const answers = {}, qaPairs = [];
+let answeredCount = 0;
+
+QUESTIONS.forEach((q, idx)=>{
+  const n = idx+1;
+  const qn = `q${String(n).padStart(2,"0")}`;
+  const label = QUESTIONS[idx].text || QUESTIONS[idx]; // string ou objeto
+
+  if (typeof q === "string") {
+    const el = $("#"+qn);
+    const val = (el?.value||"").trim();
+    answers[qn] = val;
+    if(val) answeredCount++;
+    qaPairs.push(`${n}. ${label}: ${val ? val.replace(/\s+/g," ").trim() : "(sem resposta)"}`);
+  } else if (q.type === "checkbox") {
+    const vals = Array.from(document.querySelectorAll(`input[name="${qn}"]:checked`)).map(el=>el.value);
+    answers[qn] = vals; // array
+    if(vals.length) answeredCount++;
+    qaPairs.push(`${n}. ${label}: ${vals.length ? vals.join(", ") : "(nenhuma opção marcada)"}`);
+  }
+});
+
+const categoria = qaPairs.join(" | "); // <- vai completo pra sua coluna "categoria"
+
+  localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ code: CODE, token: qs("token"), answers }));
+}
+
+function restoreAutosave(){
+  try{
+    const raw = localStorage.getItem(AUTOSAVE_KEY); if(!raw) return;
+    const {answers} = JSON.parse(raw)||{}; if(!answers) return;
+
+    Object.entries(answers).forEach(([key,val])=>{
+      if(Array.isArray(val)){
+        // checkbox
+        val.forEach(v=>{
+          const el = document.querySelector(`input[name="${key}"][value="${v}"]`);
+          if(el) el.checked = true;
+        });
+      }else{
+        // textarea
+        const el = $("#"+key);
+        if(el){ el.value = val; el.style.height="auto"; el.style.height=(el.scrollHeight+2)+"px"; }
+      }
+    });
+    updateProg();
+  }catch(_){}
+}
+
+function clearAutosave(){ localStorage.removeItem(AUTOSAVE_KEY); }
+
+// ======== ESTADO ========
+let patient=null, tokenRow=null, CPF="";
+let startAt = Date.now();
+
+// ======== BOOT POR TOKEN ========
+(async function boot(){
+  try{
+    const TOKEN=qs("token");
+    if(!TOKEN){ setBox("#alert","Link inválido (sem token). Solicite um novo link.","err"); return; }
+
+    const trows=await sheetSearch(SHEETS.TOKENS,{ token:TOKEN });
+    if(!trows?.length) throw new Error("Token inválido ou expirado.");
+    tokenRow=trows[0];
+    const disabled=String(tokenRow.disabled||"não").toLowerCase()==="sim";
+    const expired = tokenRow.expires_at && (Date.parse(tokenRow.expires_at) < Date.now());
+    if(disabled || expired) throw new Error("Token desativado/expirado. Peça um novo link.");
+
+    CPF=onlyDigits(tokenRow.cpf||""); if(!CPF) throw new Error("Token sem CPF vinculado.");
+
+    const prows=await sheetSearch(SHEETS.PATIENTS,{ cpf:CPF });
+    if(!prows?.length) throw new Error("Paciente não encontrado.");
+    patient=prows[0];
+
+    const allowed=String(patient[CODE]||"").toLowerCase()==="sim";
+    if(!allowed){ setBox("#alert","Este formulário não está liberado para você. Entre em contato com o consultório.","err"); return; }
+
+    const flagDone=String(patient[`${CODE}_FEITO`]||"").toLowerCase()==="sim";
+    const already=await sheetSearch(SHEETS.SCORES,{ cpf:CPF, code:CODE });
+    if(flagDone || (already && already.length)){
+      setBox("#alert","Você já respondeu este formulário. Voltando ao portal…","ok");
+      setTimeout(goPortalWithToken,1200); return;
+    }
+
+    renderPatientInfo();
+    renderQuestions();
+    $("#pacInfo").style.display="grid";
+    $("#form").style.display="block";
+    hideBox("#alert");
+    startAt=Date.now();
+    restoreAutosave();
+
+  }catch(err){
+    console.error(err);
+    setBox("#alert", err.message || "Falha ao abrir o formulário. Tente novamente mais tarde.", "err");
+  }
+})();
+
+function renderPatientInfo(){
+  const g=$("#pacInfo"); g.innerHTML="";
+  const info=[["Nome",patient.nome||"-"],["CPF",maskCPF(patient.cpf)],["Nascimento",fmtDateISO(patient.data_nascimento)],["E-mail",patient.email||"-"],["WhatsApp",patient.whatsapp||"-"]];
+  for(const [k,v] of info){
+    const d=document.createElement("div"); d.className="info";
+    d.innerHTML=`<b>${k}</b><div>${v||"-"}</div>`;
+    g.appendChild(d);
+  }
+}
+
+// ======== SUBMIT ========
+let sending=false;
+$("#form").addEventListener("submit", async (e)=>{
+  e.preventDefault();
+  if(sending) return; sending=true; hideBox("#msg");
+  const btn=$("#btnSubmit"); const originalText=btn.textContent; btn.disabled=true; btn.textContent="Enviando…";
+
+  try{
+    if(!patient) throw new Error("Sessão inválida. Recarregue o link.");
+
+    const answers = {};           // { q01: "...", q02: ["A","B"], ... }
+    const qaPairs = [];           // "1. Pergunta: resposta"
+    let answeredCount = 0;
+
+    for (let i=1; i<=N; i++){
+      const q = QUESTIONS[i-1];
+      const qn = `q${String(i).padStart(2,"0")}`;
+      const label = (typeof q === "string") ? q : (q.text || `Pergunta ${i}`);
+
+      if (typeof q === "string"){
+        // textarea
+        const el = document.getElementById(qn);
+        const val = (el?.value || "").trim();
+        answers[qn] = val;
+        if (val) answeredCount++;
+        qaPairs.push(`${i}. ${label}: ${val ? val.replace(/\s+/g," ").trim() : "(sem resposta)"}`);
+      } else if (q.type === "checkbox"){
+        // grupo de checkboxes
+        const checked = Array.from(document.querySelectorAll(`input[name="${qn}"]:checked`)).map(el=>el.value);
+        answers[qn] = checked; // array
+        if (checked.length) answeredCount++;
+        qaPairs.push(`${i}. ${label}: ${checked.length ? checked.join(", ") : "(nenhuma opção marcada)"}`);
+      } else {
+        // fallback (não esperado aqui, mas seguro)
+        qaPairs.push(`${i}. ${label}: (tipo não suportado)`);
+      }
+    }
+
+    // Anti-duplicidade antes de gravar
+    const again = await sheetSearch(SHEETS.SCORES,{ cpf:CPF, code:CODE });
+    if (again && again.length){
+      setBox("#msg","Este formulário já foi enviado anteriormente. Voltando ao portal…","ok");
+      setTimeout(goPortalWithToken,1000);
+      return;
+    }
+
+    const categoria = qaPairs.join(" | "); // <- string única pra sua coluna "categoria"
+    const durationSec = Math.round((Date.now()-startAt)/1000);
+
+    const row = {
+      result_id: `${patient.cpf}_${CODE}_${Date.now()}`,
+      token: qs("token"),
+      cpf: patient.cpf,
+      code: CODE,
+      source: "paciente",
+      submitted_at: new Date().toISOString(),
+      total: answeredCount,                 // qtd de questões com resposta
+      categoria,                           // perguntas + respostas em texto corrido
+      metrics: JSON.stringify({
+        questions: QUESTIONS,              // estrutura completa
+        answers,                           // valores por qNN (string ou array)
+        answeredCount,
+        duration_sec: durationSec
+      })
+    };
+
+    await sheetCreate(SHEETS.SCORES, row);
+    await sheetPatchBy(SHEETS.PATIENTS, "cpf", patient.cpf, {
+      [`${CODE}_FEITO`]: "sim",
+      [`${CODE}_FEITO_AT`]: new Date().toISOString()
+    });
+
+    clearAutosave();
+    setBox("#msg","Anamnese enviada. Retornando ao portal…","ok");
+    setTimeout(goPortalWithToken, 1300);
+
+  } catch(err){
+    console.error(err);
+    setBox("#msg", err.message || "Falha ao enviar. Tente novamente.", "err");
+    sending=false; btn.disabled=false; btn.textContent=originalText;
+  }
+});
+
+</script>
+</body>
+</html>
